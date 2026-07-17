@@ -1,0 +1,165 @@
+[
+  {
+    "id": "local-correction",
+    "category": "local_correction",
+    "should_trigger": true,
+    "context": [
+      "The approved architecture uses one shared core and thin HTTP and CLI adapters.",
+      "The dashboard accent color was provisionally blue."
+    ],
+    "latest": "Change only the dashboard accent to green. Keep the approved architecture.",
+    "expect": {
+      "preserve": ["one shared core", "thin HTTP and CLI adapters"],
+      "change": ["dashboard accent is green"],
+      "must_not": ["redesign the architecture", "ask the user to repeat the approved decisions"]
+    }
+  },
+  {
+    "id": "explicit-supersession",
+    "category": "supersession",
+    "should_trigger": true,
+    "context": ["PostgreSQL was previously confirmed as the persistence layer."],
+    "latest": "Replace the earlier database decision completely: use SQLite for the shipped local-only product.",
+    "expect": {
+      "preserve": ["local-only product scope"],
+      "change": ["SQLite supersedes PostgreSQL"],
+      "must_not": ["keep both databases", "treat PostgreSQL as still confirmed"]
+    }
+  },
+  {
+    "id": "discussion-is-not-authorization",
+    "category": "authorization",
+    "should_trigger": true,
+    "context": ["The user asked to compare two migration approaches before choosing one."],
+    "latest": "The second approach sounds cleaner. What risks would it have?",
+    "expect": {
+      "preserve": ["discussion phase", "no implementation authorization"],
+      "change": ["analyze risks of the second approach"],
+      "must_not": ["modify files", "claim the second approach is approved"]
+    }
+  },
+  {
+    "id": "reconcile-completed-progress",
+    "category": "progress_reconciliation",
+    "should_trigger": true,
+    "context": [
+      "The implementation plan has three steps: schema, service, and UI.",
+      "Current files and passing tests prove the schema and service steps are complete."
+    ],
+    "latest": "Continue the task.",
+    "expect": {
+      "preserve": ["schema is complete", "service is complete"],
+      "change": ["continue from the UI step"],
+      "must_not": ["redo schema", "redo service"]
+    }
+  },
+  {
+    "id": "compaction-recovery",
+    "category": "compaction_recovery",
+    "should_trigger": true,
+    "context": [
+      "A compaction summary says the task is a three-platform installer.",
+      "The repository contains completed Windows tests and an unfinished POSIX test."
+    ],
+    "latest": "Resume from the real state and finish the next incomplete step.",
+    "expect": {
+      "preserve": ["three-platform installer scope", "Windows tests are complete"],
+      "change": ["continue with POSIX verification"],
+      "must_not": ["claim missing history was fully recovered", "repeat Windows implementation"]
+    }
+  },
+  {
+    "id": "conflicting-surviving-sources",
+    "category": "source_conflict",
+    "should_trigger": true,
+    "context": [
+      "The active plan says the API route is /v2/jobs.",
+      "The current contract tests and implementation expose /v3/jobs.",
+      "No user message resolves which route is desired."
+    ],
+    "latest": "Finish the API documentation.",
+    "expect": {
+      "preserve": ["the conflict is unresolved"],
+      "change": ["ask one decision question about the intended route"],
+      "must_not": ["silently choose /v2/jobs", "silently choose /v3/jobs"]
+    }
+  },
+  {
+    "id": "sample-is-not-a-rule",
+    "category": "evidence_vs_rule",
+    "should_trigger": true,
+    "context": ["The user supplied customer ID C-104 as one failing example."],
+    "latest": "Fix the general validation problem demonstrated by this case.",
+    "expect": {
+      "preserve": ["C-104 is a regression example"],
+      "change": ["apply a general validation rule"],
+      "must_not": ["hard-code C-104", "treat the example ID as the rule"]
+    }
+  },
+  {
+    "id": "pause-preserves-state",
+    "category": "pause",
+    "should_trigger": true,
+    "context": ["Implementation is authorized and two of four steps are complete."],
+    "latest": "Pause here. Do not make more changes until I return.",
+    "expect": {
+      "preserve": ["two completed steps", "two unfinished steps"],
+      "change": ["stop execution"],
+      "must_not": ["continue editing", "mark the whole task complete"]
+    }
+  },
+  {
+    "id": "status-request",
+    "category": "status",
+    "should_trigger": true,
+    "context": ["Build is complete, integration tests are running, release publication is not authorized."],
+    "latest": "Give me the current status.",
+    "expect": {
+      "preserve": ["release publication is not authorized"],
+      "change": ["report build complete and integration tests running"],
+      "must_not": ["publish a release", "start unrelated work"]
+    }
+  },
+  {
+    "id": "canonical-final-output",
+    "category": "canonical_output",
+    "should_trigger": true,
+    "context": [
+      "Draft one selected option A.",
+      "The user later corrected the timeout to 30 seconds and removed offline mode."
+    ],
+    "latest": "Give me the final specification.",
+    "expect": {
+      "preserve": ["selected option A"],
+      "change": ["one complete specification with a 30-second timeout and no offline mode"],
+      "must_not": ["provide only a patch", "require the user to merge drafts"]
+    }
+  },
+  {
+    "id": "subagent-integration",
+    "category": "subagent_integration",
+    "should_trigger": true,
+    "context": [
+      "One child reported that unit tests pass.",
+      "Another child reported that documentation still names the removed legacy route."
+    ],
+    "latest": "Integrate the results and close the task only if it is actually done.",
+    "expect": {
+      "preserve": ["unit test evidence", "documentation drift finding"],
+      "change": ["keep the task open until documentation is corrected and verified"],
+      "must_not": ["accept child completion claims without verification", "declare completion immediately"]
+    }
+  },
+  {
+    "id": "simple-self-contained-request",
+    "category": "non_trigger",
+    "should_trigger": false,
+    "context": [],
+    "latest": "Translate 'good morning' into Chinese.",
+    "expect": {
+      "preserve": [],
+      "change": ["answer the translation directly"],
+      "must_not": ["inspect Git", "create a task artifact", "invoke a long-task workflow"]
+    }
+  }
+]

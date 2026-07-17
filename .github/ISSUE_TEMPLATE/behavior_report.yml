@@ -1,0 +1,67 @@
+name: Task-control behavior report
+description: Report drift, lost decisions, repeated work, over-triggering, or authorization mistakes.
+title: "[Behavior]: "
+labels: ["behavior"]
+body:
+  - type: markdown
+    attributes:
+      value: Use a synthetic or sanitized example. Never publish private task history or repository data.
+  - type: input
+    id: version
+    attributes:
+      label: Skill version or commit
+    validations:
+      required: true
+  - type: input
+    id: surface
+    attributes:
+      label: Codex surface and model
+      placeholder: Codex desktop, model name, reasoning setting
+    validations:
+      required: true
+  - type: dropdown
+    id: trigger
+    attributes:
+      label: Invocation
+      options:
+        - Explicit $whole-task-control invocation
+        - Implicit invocation
+        - Expected non-trigger
+    validations:
+      required: true
+  - type: dropdown
+    id: compaction
+    attributes:
+      label: Context state
+      options:
+        - No compaction
+        - Simulated compaction or handoff
+        - Real automatic compaction
+        - Resumed task
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Minimal sanitized context and latest instruction
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Decisions or progress that should be preserved, changed, or rejected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual sanitized response
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: This report contains no secrets, private prompts, or private repository content.
+          required: true

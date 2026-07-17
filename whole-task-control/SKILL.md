@@ -1,6 +1,6 @@
 ---
 name: whole-task-control
-description: Use when the root/main Codex agent must integrate context beyond the latest message, including multi-turn decisions, corrections, plans, resumed work, coordinated subagents, or canonical outputs; never use for self-contained low-risk single-step requests or spawned/delegated subagents.
+description: Reconstruct and continue a root Codex task from surviving decisions, constraints, artifacts, and real progress. Use for multi-turn corrections, resumed or compacted work, interdependent plans, coordinated subagents, or final canonical outputs. Do not use for spawned/delegated subagents or self-contained low-risk single-step requests.
 ---
 
 # Whole Task Control
@@ -17,6 +17,8 @@ This skill is standalone. It requires no other skill or global framework and doe
 
 Treat the conversation as one evolving task. A new message updates that task; recency alone does not replace prior decisions. Respond and act from the relevant whole, never the latest sentence alone.
 
+Recover only from evidence that still exists. Never invent a missing decision or claim complete recovery when compaction removed required information.
+
 ## Whole-task model
 
 Maintain internally without reciting it every turn:
@@ -31,20 +33,26 @@ Maintain internally without reciting it every turn:
 
 ## Control loop
 
-1. **Restore:** Read relevant conversation context. After compaction or handoff, also inspect whichever active goal, canonical plan/spec, files, Git state, and progress records exist and are relevant to the current task. Skip Git and code-state checks when they cannot affect a non-code task.
+1. **Restore:** Read relevant conversation context. After compaction or handoff, inspect whichever active goal, canonical plan/spec, files, Git state, tests, and progress records exist and can affect the task. Skip code-state checks for non-code work.
 2. **Classify:** Is the new message evidence, refinement, correction, supersession, priority change, example, authorization, pause, or status request?
 3. **Merge:** Update only affected fields. Preserve unrelated confirmed decisions and valid progress.
 4. **Reconcile:** Check the intended response/action against outcome, phase, constraints, progress, and stop point.
 5. **Respond or act:** Lead with the integrated conclusion. Ask one question only when an unresolved choice materially changes the result; otherwise make the smallest safe assumption and proceed.
-6. **Persist:** On long work, update the existing active goal or canonical artifact at material decisions. Never create competing sources of truth.
+6. **Persist:** When mutation is already authorized, update the existing canonical artifact at material decisions. If none exists and losing the decision would materially break continuation, ask before creating one. Never create competing sources of truth.
 
 User-intent precedence: explicit correction/supersession → latest confirmed decision → proposal under discussion → example/analogy/hypothesis. A local correction changes only its target unless clearly expanded. Discard stale assumptions; do not accumulate everything blindly.
+
+Progress precedence: current artifacts, tests, and Git state → active progress record or canonical plan → goal or compaction summary → older discussion. Use higher sources to prove what exists or is complete; do not use file state to override an explicit user decision about desired behavior.
+
+If surviving sources conflict and the conflict changes the result, state the conflict and ask one decision question. If a required fact is absent, mark it unknown instead of reconstructing it from plausibility.
 
 ## Evidence and authorization
 
 Samples are evidence. Infer a reusable failure type or principle and use the sample for regression/acceptance. Never generalize names, IDs, coordinates, counts, colors, or wording unless explicitly defined as rules.
 
 Discussion does not authorize mutation. Approval authorizes the integrated agreed design, not only the final sentence. Corrections preserve valid progress. Acceptance judges the requested outcome, not whether process steps merely ran.
+
+Persisting task state is also a mutation. Do it only within an already authorized write scope or after explicit approval.
 
 ## Workflow gate
 
@@ -68,7 +76,7 @@ Before a meaningful response or action, verify:
 - examples remain separate from general rules;
 - unrequested expansion and ceremony are excluded;
 - recommended workflows were fully inspected;
-- compaction can recover the same task and next step.
+- surviving sources can recover the stated task and next step, with unknowns disclosed.
 
 If any check fails, reconcile before proceeding.
 

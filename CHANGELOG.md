@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.0-rc.1 - Unreleased
+
+- Make the Skill description the single trigger source and stop adding a global `AGENTS.md` rule.
+- Migrate valid v2 managed rule blocks transactionally while preserving unrelated `AGENTS.md` content.
+- Add source precedence, unknown-state handling, and authorization-aware persistence to the recovery contract.
+- Keep unrelated `AGENTS.md` files outside normal v3 snapshots and restore scope.
+- Move installation, uninstallation, and restoration postconditions inside the rollback boundary.
+- Add 12 black-box behavior cases, deterministic corpus validation, and Skill structure validation.
+- Add Windows, Ubuntu, and macOS CI plus a tag-derived release archive artifact.
+- Add contribution guidance, community conduct rules, structured issue forms, and a pull request template.
+- Mark this build as a release candidate until independent behavior evaluation is recorded.
+
 ## 2.1.1 - 2026-07-17
 
 - Recognize managed markers with either LF or CRLF line endings in POSIX installers.

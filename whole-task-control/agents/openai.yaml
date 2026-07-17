@@ -1,7 +1,7 @@
 interface:
   display_name: "Whole Task Control"
-  short_description: "Keeps complex root-agent work aligned across context"
-  default_prompt: "Use $whole-task-control when this task depends on prior decisions, progress, corrections, or multiple coordinated steps."
+  short_description: "Recovers complex root tasks from surviving truth"
+  default_prompt: "Use $whole-task-control to restore this task from confirmed decisions, current artifacts, and real progress, then continue without repeating completed work."
 
 policy:
   allow_implicit_invocation: true

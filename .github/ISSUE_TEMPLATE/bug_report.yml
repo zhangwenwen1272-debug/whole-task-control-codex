@@ -1,0 +1,60 @@
+name: Installer or tooling bug
+description: Report a reproducible installation, migration, restore, test, or packaging problem.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Do not include secrets, private prompts, or unsanitized Codex configuration files.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: v2.1.1 or 3.0.0-rc.1 commit SHA
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - WSL
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: Shell or PowerShell version
+      placeholder: Windows PowerShell 5.1, PowerShell 7.5, bash 5.2
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Give the exact sanitized command and minimum setup.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and sanitized output
+    validations:
+      required: true
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Safety check
+      options:
+        - label: I removed secrets, private prompts, usernames, and private configuration content.
+          required: true

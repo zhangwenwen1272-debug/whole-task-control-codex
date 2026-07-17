@@ -30,6 +30,15 @@ wtc_validate_markers() {
   ' "$file"
 }
 
+wtc_rule_present() {
+  file=$1
+  [ -f "$file" ] || return 1
+  awk -v begin="$WTC_BEGIN_MARKER" '
+    { marker_line = $0; sub(/\r$/, "", marker_line); if (marker_line == begin) found = 1 }
+    END { exit(found ? 0 : 1) }
+  ' "$file"
+}
+
 wtc_strip_rule() {
   input=$1
   output=$2
@@ -48,27 +57,16 @@ wtc_strip_rule() {
   ' "$input" > "$output"
 }
 
-wtc_render_rule() {
-  template=$1
-  output=$2
-  skill_path=$3
-  while IFS= read -r line || [ -n "$line" ]; do
-    if [ "$line" = '__WHOLE_TASK_CONTROL_SKILL_PATH_LINE__' ]; then
-      printf '%s%s%s\n' '- 触发后完整读取：`' "$skill_path" '`。' >> "$output"
-    else
-      printf '%s\n' "$line" >> "$output"
-    fi
-  done < "$template"
-}
-
 wtc_snapshot() {
   backup_dir=$1
   operation=$2
   agents_file=$3
   skill_dir=$4
+  include_agents=$5
   mkdir -p "$backup_dir"
   printf '%s\n' "$operation" > "$backup_dir/operation"
-  if [ -f "$agents_file" ]; then
+  printf '%s\n' "$include_agents" > "$backup_dir/agents-managed"
+  if [ "$include_agents" = '1' ] && [ -f "$agents_file" ]; then
     cp "$agents_file" "$backup_dir/AGENTS.md"
     printf '%s\n' '1' > "$backup_dir/agents-existed"
   else
@@ -80,6 +78,27 @@ wtc_snapshot() {
   else
     printf '%s\n' '0' > "$backup_dir/skill-existed"
   fi
+}
+
+wtc_validate_installed_skill() {
+  skill_dir=$1
+  [ -f "$skill_dir/SKILL.md" ] && [ -f "$skill_dir/agents/openai.yaml" ] && [ -f "$skill_dir/$WTC_MANAGED_FILE" ]
+}
+
+wtc_validate_pointer_path() {
+  pointer_file=$1
+  if [ -e "$pointer_file" ] && [ ! -f "$pointer_file" ]; then
+    echo '操作停止：最近备份指针已存在但不是普通文件。未修改任何文件。' >&2
+    return 1
+  fi
+}
+
+wtc_validate_pointer() {
+  pointer_file=$1
+  expected=$2
+  [ -f "$pointer_file" ] || return 1
+  actual=$(sed -n '1p' "$pointer_file")
+  [ "$actual" = "$expected" ]
 }
 
 wtc_snapshot_pointer() {
@@ -97,6 +116,11 @@ wtc_restore_snapshot() {
   backup_dir=$1
   agents_file=$2
   skill_dir=$3
+  if [ -f "$backup_dir/agents-managed" ]; then
+    agents_managed=$(sed -n '1p' "$backup_dir/agents-managed")
+  else
+    agents_managed=1
+  fi
   agents_existed=$(sed -n '1p' "$backup_dir/agents-existed")
   skill_existed=$(sed -n '1p' "$backup_dir/skill-existed")
 
@@ -106,10 +130,12 @@ wtc_restore_snapshot() {
     cp -R "$backup_dir/whole-task-control-original" "$skill_dir"
   fi
 
-  if [ "$agents_existed" = '1' ]; then
-    cp "$backup_dir/AGENTS.md" "$agents_file"
-  else
-    rm -f "$agents_file"
+  if [ "$agents_managed" = '1' ]; then
+    if [ "$agents_existed" = '1' ]; then
+      cp "$backup_dir/AGENTS.md" "$agents_file"
+    else
+      rm -f "$agents_file"
+    fi
   fi
 }
 

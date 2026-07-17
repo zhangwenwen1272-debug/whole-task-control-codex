@@ -4,6 +4,7 @@ set -eu
 PACKAGE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 BEGIN_MARKER='<!-- WHOLE-TASK-CONTROL BEGIN (Codex root only) -->'
 END_MARKER='<!-- WHOLE-TASK-CONTROL END -->'
+MANAGED_FILE='.managed-by-whole-task-control'
 
 fail() {
   echo "FAIL: $*" >&2
@@ -14,9 +15,8 @@ assert_file() {
   [ -f "$1" ] || fail "missing file: $1"
 }
 
-assert_utf8_bom() {
-  bytes=$(od -An -tx1 -N3 "$1" | tr -d ' \n')
-  [ "$bytes" = 'efbbbf' ] || fail "$1 is not UTF-8 BOM encoded"
+assert_absent() {
+  [ ! -e "$1" ] || fail "unexpected path: $1"
 }
 
 assert_contains() {
@@ -29,34 +29,25 @@ assert_not_contains() {
   fi
 }
 
-if command -v shasum >/dev/null 2>&1; then
-  HASH_TOOL='shasum'
-elif command -v sha256sum >/dev/null 2>&1; then
-  HASH_TOOL='sha256sum'
-else
-  fail 'neither shasum nor sha256sum is available; SHA-256 assertions cannot run'
-fi
-
-hash_file() {
-  case "$HASH_TOOL" in
-    shasum)
-      hash_output=$(shasum -a 256 "$1") || fail "shasum failed for $1"
-      ;;
-    sha256sum)
-      hash_output=$(sha256sum "$1") || fail "sha256sum failed for $1"
-      ;;
-    *)
-      fail "unsupported hash tool: $HASH_TOOL"
-      ;;
-  esac
-  hash_value=${hash_output%% *}
-  if [ "${#hash_value}" -ne 64 ]; then
-    fail "hash command returned an empty or invalid SHA-256 digest for $1"
+assert_utf8_bom() {
+  if command -v od >/dev/null 2>&1; then
+    bytes=$(od -An -tx1 -N3 "$1" | tr -d ' \n')
+  elif [ "$HASH_TOOL" = 'python3' ] || [ "$HASH_TOOL" = 'python' ]; then
+    python_file=$(python_path "$1")
+    bytes=$($HASH_TOOL -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).read_bytes()[:3].hex())' "$python_file")
+  else
+    fail 'od or Python is required for BOM assertions'
   fi
-  case "$hash_value" in
-    *[!0-9A-Fa-f]*|'') fail "hash command returned an empty or invalid SHA-256 digest for $1" ;;
-  esac
-  printf '%s\n' "$hash_value"
+  [ "$bytes" = 'efbbbf' ] || fail "$1 is not UTF-8 BOM encoded"
+}
+
+python_path() {
+  path=$1
+  if native_dir=$(CDPATH= cd -- "$(dirname -- "$path")" && pwd -W 2>/dev/null); then
+    printf '%s/%s\n' "$native_dir" "${path##*/}"
+  else
+    printf '%s\n' "$path"
+  fi
 }
 
 expect_failure() {
@@ -65,210 +56,161 @@ expect_failure() {
   fi
 }
 
-assert_file "$PACKAGE_DIR/install.sh"
-assert_file "$PACKAGE_DIR/uninstall.sh"
-assert_file "$PACKAGE_DIR/restore.sh"
-assert_file "$PACKAGE_DIR/install.ps1"
-assert_file "$PACKAGE_DIR/uninstall.ps1"
-assert_file "$PACKAGE_DIR/restore.ps1"
-assert_file "$PACKAGE_DIR/lib.ps1"
-assert_file "$PACKAGE_DIR/INSTALL.txt"
-assert_file "$PACKAGE_DIR/tests/test_install.ps1"
-assert_file "$PACKAGE_DIR/global-rule.txt"
-assert_file "$PACKAGE_DIR/whole-task-control/SKILL.md"
-assert_file "$PACKAGE_DIR/whole-task-control/agents/openai.yaml"
-assert_file "$PACKAGE_DIR/VERSION"
-[ "$(sed -n '1p' "$PACKAGE_DIR/VERSION")" = '2.1.1' ] || fail 'VERSION is not 2.1.1'
+if command -v shasum >/dev/null 2>&1; then
+  HASH_TOOL='shasum'
+elif command -v sha256sum >/dev/null 2>&1; then
+  HASH_TOOL='sha256sum'
+elif command -v python >/dev/null 2>&1; then
+  HASH_TOOL='python'
+elif command -v python3 >/dev/null 2>&1; then
+  HASH_TOOL='python3'
+else
+  fail 'no SHA-256 tool is available (shasum, sha256sum, or Python)'
+fi
 
-for powershell_file in \
-  "$PACKAGE_DIR/install.ps1" \
-  "$PACKAGE_DIR/uninstall.ps1" \
-  "$PACKAGE_DIR/restore.ps1" \
-  "$PACKAGE_DIR/lib.ps1" \
-  "$PACKAGE_DIR/tests/test_install.ps1"; do
-  assert_utf8_bom "$powershell_file"
+hash_file() {
+  if [ "$HASH_TOOL" = 'shasum' ]; then
+    output=$(shasum -a 256 "$1")
+  elif [ "$HASH_TOOL" = 'sha256sum' ]; then
+    output=$(sha256sum "$1")
+  else
+    python_file=$(python_path "$1")
+    output=$($HASH_TOOL -c 'import hashlib, pathlib, sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())' "$python_file")
+  fi
+  value=${output%% *}
+  [ "${#value}" -eq 64 ] || fail "invalid SHA-256 output for $1"
+  printf '%s\n' "$value"
+}
+
+TEST_ROOT=${TMPDIR:-/tmp}/wtc300-$$
+cleanup() {
+  rm -rf "$TEST_ROOT"
+}
+trap cleanup 0 1 2 15
+mkdir -p "$TEST_ROOT"
+
+for file in install.ps1 uninstall.ps1 restore.ps1 lib.ps1; do
+  assert_utf8_bom "$PACKAGE_DIR/$file"
 done
 
-assert_contains "$PACKAGE_DIR/tests/test_install.sh" 'command -v sha256sum'
-assert_contains "$PACKAGE_DIR/tests/test_install.sh" 'hash command returned an empty or invalid SHA-256 digest'
-assert_contains "$PACKAGE_DIR/lib.ps1" 'Assert-WtcWindowsPathBudget'
-assert_contains "$PACKAGE_DIR/whole-task-control/SKILL.md" 'exist and are relevant to the current task'
-assert_contains "$PACKAGE_DIR/whole-task-control/agents/openai.yaml" 'allow_implicit_invocation: true'
-
-sh -n "$PACKAGE_DIR/install.sh"
-sh -n "$PACKAGE_DIR/uninstall.sh"
-sh -n "$PACKAGE_DIR/restore.sh"
-
-TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/whole-task-control-v2-tests.XXXXXX")
-trap 'rm -rf "$TEST_ROOT"' EXIT HUP INT TERM
-
-# Clean Codex: standalone install, no Claude touch, repeated install is idempotent.
 CLEAN="$TEST_ROOT/clean"
-mkdir -p "$CLEAN/.claude"
-printf '%s\n' 'CLAUDE-KEEP' > "$CLEAN/.claude/KEEP"
-CLAUDE_HASH=$(hash_file "$CLEAN/.claude/KEEP")
-HOME="$CLEAN" sh "$PACKAGE_DIR/install.sh" >/dev/null
-assert_file "$CLEAN/.codex/skills/whole-task-control/SKILL.md"
-assert_file "$CLEAN/.codex/skills/whole-task-control/.managed-by-whole-task-control"
-assert_contains "$CLEAN/.codex/AGENTS.md" "$BEGIN_MARKER"
-assert_contains "$CLEAN/.codex/AGENTS.md" '自包含、低风险、单步'
-assert_contains "$CLEAN/.codex/AGENTS.md" '子代理禁止加载'
-FIRST_AGENTS_HASH=$(hash_file "$CLEAN/.codex/AGENTS.md")
-HOME="$CLEAN" sh "$PACKAGE_DIR/install.sh" >/dev/null
-[ "$FIRST_AGENTS_HASH" = "$(hash_file "$CLEAN/.codex/AGENTS.md")" ] || fail 'repeat install changed AGENTS.md'
-[ "$(grep -Fxc "$BEGIN_MARKER" "$CLEAN/.codex/AGENTS.md")" -eq 1 ] || fail 'duplicate begin marker'
-[ "$CLAUDE_HASH" = "$(hash_file "$CLEAN/.claude/KEEP")" ] || fail 'Claude file changed'
+mkdir -p "$CLEAN"
+CODEX_HOME="$CLEAN" sh "$PACKAGE_DIR/install.sh" >/dev/null
+assert_file "$CLEAN/skills/whole-task-control/SKILL.md"
+assert_file "$CLEAN/skills/whole-task-control/agents/openai.yaml"
+assert_contains "$CLEAN/skills/whole-task-control/$MANAGED_FILE" '3.0.0-rc.1'
+assert_absent "$CLEAN/AGENTS.md"
+FIRST_HASH=$(hash_file "$CLEAN/skills/whole-task-control/SKILL.md")
+CODEX_HOME="$CLEAN" sh "$PACKAGE_DIR/install.sh" >/dev/null
+[ "$FIRST_HASH" = "$(hash_file "$CLEAN/skills/whole-task-control/SKILL.md")" ] || fail 'repeat install changed SKILL.md'
+assert_absent "$CLEAN/AGENTS.md"
 
-# Existing unrelated global rules must coexist unchanged.
 COEXIST="$TEST_ROOT/coexist"
-mkdir -p "$COEXIST/.codex"
-printf '%s\n' 'EXISTING-BEGIN' 'OTHER-INDEPENDENT-RULE' 'EXISTING-END' > "$COEXIST/.codex/AGENTS.md"
-HOME="$COEXIST" sh "$PACKAGE_DIR/install.sh" >/dev/null
-assert_contains "$COEXIST/.codex/AGENTS.md" 'OTHER-INDEPENDENT-RULE'
-assert_contains "$COEXIST/.codex/AGENTS.md.before-whole-task-control" 'OTHER-INDEPENDENT-RULE'
+mkdir -p "$COEXIST"
+printf '%s\n' 'EXISTING-RULE' > "$COEXIST/AGENTS.md"
+COEXIST_HASH=$(hash_file "$COEXIST/AGENTS.md")
+CODEX_HOME="$COEXIST" sh "$PACKAGE_DIR/install.sh" >/dev/null
+[ "$COEXIST_HASH" = "$(hash_file "$COEXIST/AGENTS.md")" ] || fail 'install changed unrelated AGENTS.md'
+printf '%s\n' 'LATER-RULE' >> "$COEXIST/AGENTS.md"
+CODEX_HOME="$COEXIST" sh "$PACKAGE_DIR/restore.sh" >/dev/null
+assert_contains "$COEXIST/AGENTS.md" 'EXISTING-RULE'
+assert_contains "$COEXIST/AGENTS.md" 'LATER-RULE'
+assert_absent "$COEXIST/skills/whole-task-control"
 
-# Reversed markers must fail before any mutation.
 REVERSED="$TEST_ROOT/reversed"
-mkdir -p "$REVERSED/.codex"
-printf '%s\n' 'KEEP-BEFORE' "$END_MARKER" 'KEEP-MIDDLE' "$BEGIN_MARKER" 'KEEP-AFTER' > "$REVERSED/.codex/AGENTS.md"
-REVERSED_HASH=$(hash_file "$REVERSED/.codex/AGENTS.md")
-expect_failure env HOME="$REVERSED" sh "$PACKAGE_DIR/install.sh"
-[ "$REVERSED_HASH" = "$(hash_file "$REVERSED/.codex/AGENTS.md")" ] || fail 'reversed markers mutated AGENTS.md'
-[ ! -e "$REVERSED/.codex/skills/whole-task-control" ] || fail 'reversed marker failure half-installed skill'
+mkdir -p "$REVERSED"
+printf '%s\n' 'KEEP' "$END_MARKER" 'MIDDLE' "$BEGIN_MARKER" 'AFTER' > "$REVERSED/AGENTS.md"
+REVERSED_HASH=$(hash_file "$REVERSED/AGENTS.md")
+expect_failure env CODEX_HOME="$REVERSED" sh "$PACKAGE_DIR/install.sh"
+[ "$REVERSED_HASH" = "$(hash_file "$REVERSED/AGENTS.md")" ] || fail 'reversed marker failure mutated AGENTS.md'
+assert_absent "$REVERSED/skills/whole-task-control"
 
-# Unmatched markers must also fail before skill copy.
-UNMATCHED="$TEST_ROOT/unmatched"
-mkdir -p "$UNMATCHED/.codex"
-printf '%s\n' 'KEEP' "$BEGIN_MARKER" 'NO-END' > "$UNMATCHED/.codex/AGENTS.md"
-UNMATCHED_HASH=$(hash_file "$UNMATCHED/.codex/AGENTS.md")
-expect_failure env HOME="$UNMATCHED" sh "$PACKAGE_DIR/install.sh"
-[ "$UNMATCHED_HASH" = "$(hash_file "$UNMATCHED/.codex/AGENTS.md")" ] || fail 'unmatched marker failure mutated AGENTS.md'
-[ ! -e "$UNMATCHED/.codex/skills/whole-task-control" ] || fail 'unmatched marker failure half-installed skill'
-
-# AGENTS.md must be a regular file when it already exists; a directory must fail before copying the skill.
-WRONG_TYPE="$TEST_ROOT/wrong-type"
-mkdir -p "$WRONG_TYPE/.codex/AGENTS.md"
-expect_failure env HOME="$WRONG_TYPE" sh "$PACKAGE_DIR/install.sh"
-[ -d "$WRONG_TYPE/.codex/AGENTS.md" ] || fail 'wrong-type AGENTS.md was replaced'
-[ ! -e "$WRONG_TYPE/.codex/skills/whole-task-control" ] || fail 'wrong-type failure half-installed skill'
-
-# Custom same-name skill is protected; explicit replacement backs it up.
 CUSTOM="$TEST_ROOT/custom"
-mkdir -p "$CUSTOM/.codex/skills/whole-task-control"
-printf '%s\n' 'CUSTOM-SKILL' > "$CUSTOM/.codex/skills/whole-task-control/SKILL.md"
-printf '%s\n' 'CUSTOM-AGENTS' > "$CUSTOM/.codex/AGENTS.md"
-CUSTOM_SKILL_HASH=$(hash_file "$CUSTOM/.codex/skills/whole-task-control/SKILL.md")
-CUSTOM_AGENTS_HASH=$(hash_file "$CUSTOM/.codex/AGENTS.md")
-expect_failure env HOME="$CUSTOM" sh "$PACKAGE_DIR/install.sh"
-[ "$CUSTOM_SKILL_HASH" = "$(hash_file "$CUSTOM/.codex/skills/whole-task-control/SKILL.md")" ] || fail 'custom skill overwritten without --replace'
-[ "$CUSTOM_AGENTS_HASH" = "$(hash_file "$CUSTOM/.codex/AGENTS.md")" ] || fail 'custom refusal mutated AGENTS.md'
-HOME="$CUSTOM" sh "$PACKAGE_DIR/install.sh" --replace >/dev/null
-BACKUP_DIR=$(sed -n '1p' "$CUSTOM/.codex/whole-task-control-last-backup")
-assert_contains "$BACKUP_DIR/whole-task-control-original/SKILL.md" 'CUSTOM-SKILL'
+mkdir -p "$CUSTOM/skills/whole-task-control"
+printf '%s\n' 'CUSTOM-SKILL' > "$CUSTOM/skills/whole-task-control/SKILL.md"
+printf '%s\n' 'CUSTOM-AGENTS' > "$CUSTOM/AGENTS.md"
+expect_failure env CODEX_HOME="$CUSTOM" sh "$PACKAGE_DIR/install.sh"
+assert_contains "$CUSTOM/skills/whole-task-control/SKILL.md" 'CUSTOM-SKILL'
+CODEX_HOME="$CUSTOM" sh "$PACKAGE_DIR/install.sh" --replace >/dev/null
+CUSTOM_BACKUP=$(sed -n '1p' "$CUSTOM/whole-task-control-last-backup")
+assert_contains "$CUSTOM_BACKUP/whole-task-control-original/SKILL.md" 'CUSTOM-SKILL'
+assert_contains "$CUSTOM_BACKUP/agents-managed" '0'
 
-# V1 upgrade replaces the old always-on rule while preserving unrelated global rules.
-V1="$TEST_ROOT/v1-upgrade"
-mkdir -p "$V1/.codex/skills/whole-task-control"
-printf '%s\n' 'OLD-V1-SKILL' > "$V1/.codex/skills/whole-task-control/SKILL.md"
-printf '%s\n' \
-  'BEFORE-V1' \
-  "$BEGIN_MARKER" \
-  '旧规则：每个 turn 都完整读取。' \
-  "$END_MARKER" \
-  'AFTER-V1' > "$V1/.codex/AGENTS.md"
-HOME="$V1" sh "$PACKAGE_DIR/install.sh" --replace >/dev/null
-assert_contains "$V1/.codex/AGENTS.md" 'BEFORE-V1'
-assert_contains "$V1/.codex/AGENTS.md" 'AFTER-V1'
-assert_not_contains "$V1/.codex/AGENTS.md" '每个 turn 都完整读取'
-assert_contains "$V1/.codex/AGENTS.md" '如果仅看当前消息即可安全、完整处理'
-[ "$(grep -Fxc "$BEGIN_MARKER" "$V1/.codex/AGENTS.md")" -eq 1 ] || fail 'V1 upgrade duplicated begin marker'
+LEGACY="$TEST_ROOT/legacy"
+mkdir -p "$LEGACY/skills/whole-task-control"
+printf '%s\n' 'OLD-V2-SKILL' > "$LEGACY/skills/whole-task-control/SKILL.md"
+printf '%s\n' '2.1.1' > "$LEGACY/skills/whole-task-control/$MANAGED_FILE"
+printf '%s\n' 'BEFORE' "$BEGIN_MARKER" 'OLD-V2-RULE' "$END_MARKER" 'AFTER' > "$LEGACY/AGENTS.md"
+LEGACY_HASH=$(hash_file "$LEGACY/AGENTS.md")
+CODEX_HOME="$LEGACY" sh "$PACKAGE_DIR/install.sh" >/dev/null
+assert_contains "$LEGACY/AGENTS.md" 'BEFORE'
+assert_contains "$LEGACY/AGENTS.md" 'AFTER'
+assert_not_contains "$LEGACY/AGENTS.md" "$BEGIN_MARKER"
+LEGACY_BACKUP=$(sed -n '1p' "$LEGACY/whole-task-control-last-backup")
+assert_contains "$LEGACY_BACKUP/agents-managed" '1'
+CODEX_HOME="$LEGACY" sh "$PACKAGE_DIR/restore.sh" >/dev/null
+[ "$LEGACY_HASH" = "$(hash_file "$LEGACY/AGENTS.md")" ] || fail 'legacy restore did not restore exact AGENTS.md'
+assert_contains "$LEGACY/skills/whole-task-control/SKILL.md" 'OLD-V2-SKILL'
 
-# Dry run has zero filesystem mutation.
 DRY="$TEST_ROOT/dry"
-mkdir -p "$DRY/.codex"
-printf '%s\n' 'DRY-KEEP' > "$DRY/.codex/AGENTS.md"
-DRY_HASH=$(hash_file "$DRY/.codex/AGENTS.md")
-HOME="$DRY" sh "$PACKAGE_DIR/install.sh" --dry-run >/dev/null
-[ "$DRY_HASH" = "$(hash_file "$DRY/.codex/AGENTS.md")" ] || fail 'dry run mutated AGENTS.md'
-[ ! -e "$DRY/.codex/skills/whole-task-control" ] || fail 'dry run installed skill'
-[ ! -e "$DRY/.codex/backups" ] || fail 'dry run created backup'
+mkdir -p "$DRY"
+printf '%s\n' 'DRY-KEEP' > "$DRY/AGENTS.md"
+DRY_HASH=$(hash_file "$DRY/AGENTS.md")
+CODEX_HOME="$DRY" sh "$PACKAGE_DIR/install.sh" --dry-run >/dev/null
+[ "$DRY_HASH" = "$(hash_file "$DRY/AGENTS.md")" ] || fail 'dry run mutated AGENTS.md'
+assert_absent "$DRY/skills/whole-task-control"
+assert_absent "$DRY/backups"
 
-# CODEX_HOME paths containing spaces work.
-SPACES="$TEST_ROOT/home with spaces/custom codex"
-CODEX_HOME="$SPACES" sh "$PACKAGE_DIR/install.sh" >/dev/null
-assert_file "$SPACES/skills/whole-task-control/SKILL.md"
-assert_contains "$SPACES/AGENTS.md" "$SPACES/skills/whole-task-control/SKILL.md"
-
-# POSIX installers recognize and replace rule markers written with Windows CRLF endings.
-CRLF="$TEST_ROOT/crlf"
-mkdir -p "$CRLF/.codex"
-printf 'BEFORE\r\n%s\r\nOLD-CRLF-BLOCK\r\n%s\r\nAFTER\r\n' \
-  "$BEGIN_MARKER" "$END_MARKER" > "$CRLF/.codex/AGENTS.md"
-HOME="$CRLF" sh "$PACKAGE_DIR/install.sh" >/dev/null
-[ "$(grep -Fc "$BEGIN_MARKER" "$CRLF/.codex/AGENTS.md")" -eq 1 ] || fail 'CRLF upgrade duplicated begin marker'
-[ "$(grep -Fc "$END_MARKER" "$CRLF/.codex/AGENTS.md")" -eq 1 ] || fail 'CRLF upgrade duplicated end marker'
-assert_contains "$CRLF/.codex/AGENTS.md" 'BEFORE'
-assert_contains "$CRLF/.codex/AGENTS.md" 'AFTER'
-assert_not_contains "$CRLF/.codex/AGENTS.md" 'OLD-CRLF-BLOCK'
-
-# Normal uninstall removes only managed assets and keeps later unrelated rules.
 UNINSTALL="$TEST_ROOT/uninstall"
-mkdir -p "$UNINSTALL/.codex"
-printf '%s\n' 'ORIGINAL-RULE' > "$UNINSTALL/.codex/AGENTS.md"
-HOME="$UNINSTALL" sh "$PACKAGE_DIR/install.sh" >/dev/null
-printf '%s\n' 'LATER-RULE' >> "$UNINSTALL/.codex/AGENTS.md"
-HOME="$UNINSTALL" sh "$PACKAGE_DIR/uninstall.sh" >/dev/null
-[ ! -e "$UNINSTALL/.codex/skills/whole-task-control" ] || fail 'uninstall left managed skill'
-assert_contains "$UNINSTALL/.codex/AGENTS.md" 'ORIGINAL-RULE'
-assert_contains "$UNINSTALL/.codex/AGENTS.md" 'LATER-RULE'
-assert_not_contains "$UNINSTALL/.codex/AGENTS.md" "$BEGIN_MARKER"
+mkdir -p "$UNINSTALL"
+printf '%s\n' 'ORIGINAL-RULE' > "$UNINSTALL/AGENTS.md"
+CODEX_HOME="$UNINSTALL" sh "$PACKAGE_DIR/install.sh" >/dev/null
+printf '%s\n' 'LATER-RULE' >> "$UNINSTALL/AGENTS.md"
+CODEX_HOME="$UNINSTALL" sh "$PACKAGE_DIR/uninstall.sh" >/dev/null
+assert_contains "$UNINSTALL/AGENTS.md" 'ORIGINAL-RULE'
+assert_contains "$UNINSTALL/AGENTS.md" 'LATER-RULE'
+assert_absent "$UNINSTALL/skills/whole-task-control"
+CODEX_HOME="$UNINSTALL" sh "$PACKAGE_DIR/restore.sh" >/dev/null
+assert_contains "$UNINSTALL/AGENTS.md" 'LATER-RULE'
+assert_file "$UNINSTALL/skills/whole-task-control/SKILL.md"
 
-# Explicit restore returns the exact pre-install AGENTS and custom skill.
-RESTORE="$TEST_ROOT/restore"
-mkdir -p "$RESTORE/.codex/skills/whole-task-control"
-printf '%s\n' 'RESTORE-ORIGINAL-AGENTS' > "$RESTORE/.codex/AGENTS.md"
-printf '%s\n' 'RESTORE-ORIGINAL-SKILL' > "$RESTORE/.codex/skills/whole-task-control/SKILL.md"
-HOME="$RESTORE" sh "$PACKAGE_DIR/install.sh" --replace >/dev/null
-printf '%s\n' 'POST-INSTALL-CHANGE' >> "$RESTORE/.codex/AGENTS.md"
-HOME="$RESTORE" sh "$PACKAGE_DIR/restore.sh" >/dev/null
-assert_contains "$RESTORE/.codex/AGENTS.md" 'RESTORE-ORIGINAL-AGENTS'
-assert_not_contains "$RESTORE/.codex/AGENTS.md" 'POST-INSTALL-CHANGE'
-assert_contains "$RESTORE/.codex/skills/whole-task-control/SKILL.md" 'RESTORE-ORIGINAL-SKILL'
+EMPTY_UNINSTALL="$TEST_ROOT/empty-uninstall"
+mkdir -p "$EMPTY_UNINSTALL"
+CODEX_HOME="$EMPTY_UNINSTALL" sh "$PACKAGE_DIR/uninstall.sh" >/dev/null
+assert_absent "$EMPTY_UNINSTALL/backups"
+assert_absent "$EMPTY_UNINSTALL/whole-task-control-last-backup"
 
-# Activation remains feature-based and standalone.
-assert_contains "$PACKAGE_DIR/global-rule.txt" '如果仅看当前消息即可安全、完整处理'
-assert_contains "$PACKAGE_DIR/global-rule.txt" '需要结合此前决定、约束或真实进度'
-assert_contains "$PACKAGE_DIR/whole-task-control/SKILL.md" 'self-contained, low-risk, and single-step'
-assert_contains "$PACKAGE_DIR/whole-task-control/SKILL.md" 'Children never load this skill'
+OUTSIDE="$TEST_ROOT/outside"
+OUTSIDE_TARGET="$TEST_ROOT/outside-target"
+mkdir -p "$OUTSIDE" "$OUTSIDE_TARGET"
+printf '%s\n' "$OUTSIDE_TARGET" > "$OUTSIDE/whole-task-control-last-backup"
+expect_failure env CODEX_HOME="$OUTSIDE" sh "$PACKAGE_DIR/restore.sh"
 
-# PowerShell delivery exists even when pwsh is unavailable on the build Mac.
-assert_contains "$PACKAGE_DIR/install.ps1" '[switch]$DryRun'
-assert_contains "$PACKAGE_DIR/install.ps1" '[switch]$Replace'
-assert_contains "$PACKAGE_DIR/uninstall.ps1" '[switch]$DryRun'
-assert_contains "$PACKAGE_DIR/restore.ps1" 'whole-task-control-last-backup'
+sh "$PACKAGE_DIR/tests/test_native_install.sh" >/dev/null
+assert_contains "$PACKAGE_DIR/whole-task-control/SKILL.md" 'Recover only from evidence that still exists'
+assert_contains "$PACKAGE_DIR/whole-task-control/SKILL.md" 'Progress precedence'
+assert_contains "$PACKAGE_DIR/whole-task-control/agents/openai.yaml" 'allow_implicit_invocation: true'
+assert_absent "$PACKAGE_DIR/global-rule.txt"
 
-echo "HASH_TOOL=$HASH_TOOL"
 POWERSHELL_OUTPUT=''
 if command -v pwsh >/dev/null 2>&1; then
-  if ! POWERSHELL_OUTPUT=$(pwsh -NoProfile -File "$PACKAGE_DIR/tests/test_install.ps1"); then
-    fail 'native PowerShell tests failed under pwsh'
-  fi
+  POWERSHELL_OUTPUT=$(pwsh -NoProfile -File "$PACKAGE_DIR/tests/test_install.ps1") || fail 'native PowerShell tests failed under pwsh'
 elif command -v powershell.exe >/dev/null 2>&1; then
   POWERSHELL_TEST_PATH="$PACKAGE_DIR/tests/test_install.ps1"
   if command -v wslpath >/dev/null 2>&1; then
     POWERSHELL_TEST_PATH=$(wslpath -w "$POWERSHELL_TEST_PATH")
   fi
-  if ! POWERSHELL_OUTPUT=$(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$POWERSHELL_TEST_PATH"); then
-    fail 'native PowerShell tests failed under powershell.exe'
-  fi
+  POWERSHELL_OUTPUT=$(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$POWERSHELL_TEST_PATH") || fail 'native PowerShell tests failed under powershell.exe'
 else
   echo 'POWERSHELL_RUNTIME_NOT_FOUND: native PowerShell tests skipped'
 fi
 if [ -n "$POWERSHELL_OUTPUT" ]; then
   printf '%s\n' "$POWERSHELL_OUTPUT"
   case "$POWERSHELL_OUTPUT" in
-    *ALL_V211_POWERSHELL_TESTS_PASSED*) ;;
+    *ALL_V300_POWERSHELL_TESTS_PASSED*) ;;
     *) fail 'native PowerShell tests did not emit their final success marker' ;;
   esac
 fi
-echo 'ALL_V211_SHELL_INSTALL_TESTS_PASSED'
+
+echo "HASH_TOOL=$HASH_TOOL"
+echo 'ALL_V300_SHELL_INSTALL_TESTS_PASSED'

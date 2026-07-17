@@ -60,6 +60,15 @@ function Test-WtcMarkers {
     return (-not $bad -and $beginCount -eq $endCount -and $beginCount -le 1 -and ($beginCount -eq 0 -or $state -eq 2))
 }
 
+function Test-WtcRulePresent {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    foreach ($line in [System.IO.File]::ReadAllLines($Path)) {
+        if ($line -eq $WtcBeginMarker) { return $true }
+    }
+    return $false
+}
+
 function Get-WtcStrippedText {
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
@@ -75,23 +84,60 @@ function Get-WtcStrippedText {
     return (($output -join [Environment]::NewLine) + [Environment]::NewLine)
 }
 
-function Get-WtcRenderedRule {
-    param([string]$TemplatePath, [string]$SkillPath)
-    $output = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($line in [System.IO.File]::ReadAllLines($TemplatePath)) {
-        if ($line -eq '__WHOLE_TASK_CONTROL_SKILL_PATH_LINE__') {
-            $output.Add('- 触发后完整读取：`' + $SkillPath + '`。')
-        } else {
-            $output.Add($line)
-        }
-    }
-    return (($output -join [Environment]::NewLine) + [Environment]::NewLine)
-}
-
 function New-WtcBackupDir {
     param([string]$BackupRoot, [string]$Operation)
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     return (Join-Path $BackupRoot ($stamp + '-' + $PID + '-' + $Operation + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)))
+}
+
+function Test-WtcInstalledSkill {
+    param([string]$SkillDir)
+    return (
+        (Test-Path -LiteralPath (Join-Path $SkillDir 'SKILL.md') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $SkillDir 'agents/openai.yaml') -PathType Leaf) -and
+        (Test-Path -LiteralPath (Join-Path $SkillDir $WtcManagedFile) -PathType Leaf)
+    )
+}
+
+function Assert-WtcPointerPath {
+    param([string]$PointerFile)
+    if ((Test-Path -LiteralPath $PointerFile) -and -not (Test-Path -LiteralPath $PointerFile -PathType Leaf)) {
+        throw '操作停止：最近备份指针已存在但不是普通文件。未修改任何文件。'
+    }
+}
+
+function Test-WtcPointer {
+    param([string]$PointerFile, [string]$ExpectedBackupDir)
+    if (-not (Test-Path -LiteralPath $PointerFile -PathType Leaf)) { return $false }
+    $actual = ([System.IO.File]::ReadAllText($PointerFile)).Trim()
+    return ([System.IO.Path]::GetFullPath($actual) -eq [System.IO.Path]::GetFullPath($ExpectedBackupDir))
+}
+
+function Test-WtcDirectoryEqual {
+    param([string]$Left, [string]$Right)
+    if (-not (Test-Path -LiteralPath $Left -PathType Container) -or -not (Test-Path -LiteralPath $Right -PathType Container)) {
+        return $false
+    }
+
+    $leftRoot = (Get-Item -LiteralPath $Left).FullName
+    $rightRoot = (Get-Item -LiteralPath $Right).FullName
+    $leftManifest = @(
+        Get-ChildItem -LiteralPath $Left -Recurse -File -Force |
+            ForEach-Object {
+                $relative = $_.FullName.Substring($leftRoot.Length).TrimStart('\', '/')
+                $relative + '|' + (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
+            } |
+            Sort-Object
+    )
+    $rightManifest = @(
+        Get-ChildItem -LiteralPath $Right -Recurse -File -Force |
+            ForEach-Object {
+                $relative = $_.FullName.Substring($rightRoot.Length).TrimStart('\', '/')
+                $relative + '|' + (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
+            } |
+            Sort-Object
+    )
+    return (@(Compare-Object -ReferenceObject $leftManifest -DifferenceObject $rightManifest).Count -eq 0)
 }
 
 function Save-WtcSnapshot {
@@ -99,11 +145,14 @@ function Save-WtcSnapshot {
         [string]$BackupDir,
         [string]$Operation,
         [string]$AgentsFile,
-        [string]$SkillDir
+        [string]$SkillDir,
+        [bool]$IncludeAgents
     )
     New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
     Write-WtcText (Join-Path $BackupDir 'operation') ($Operation + [Environment]::NewLine)
-    if (Test-Path -LiteralPath $AgentsFile -PathType Leaf) {
+    $agentsManaged = if ($IncludeAgents) { '1' } else { '0' }
+    Write-WtcText (Join-Path $BackupDir 'agents-managed') ($agentsManaged + [Environment]::NewLine)
+    if ($IncludeAgents -and (Test-Path -LiteralPath $AgentsFile -PathType Leaf)) {
         Copy-Item -LiteralPath $AgentsFile -Destination (Join-Path $BackupDir 'AGENTS.md')
         Write-WtcText (Join-Path $BackupDir 'agents-existed') ('1' + [Environment]::NewLine)
     } else {
@@ -129,6 +178,12 @@ function Save-WtcSnapshotPointer {
 
 function Restore-WtcSnapshot {
     param([string]$BackupDir, [string]$AgentsFile, [string]$SkillDir)
+    $agentsManagedFile = Join-Path $BackupDir 'agents-managed'
+    $agentsManaged = if (Test-Path -LiteralPath $agentsManagedFile -PathType Leaf) {
+        ([System.IO.File]::ReadAllText($agentsManagedFile)).Trim()
+    } else {
+        '1'
+    }
     $agentsExisted = ([System.IO.File]::ReadAllText((Join-Path $BackupDir 'agents-existed'))).Trim()
     $skillExisted = ([System.IO.File]::ReadAllText((Join-Path $BackupDir 'skill-existed'))).Trim()
 
@@ -137,10 +192,12 @@ function Restore-WtcSnapshot {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $SkillDir) | Out-Null
         Copy-Item -LiteralPath (Join-Path $BackupDir 'whole-task-control-original') -Destination $SkillDir -Recurse
     }
-    if ($agentsExisted -eq '1') {
-        Copy-Item -LiteralPath (Join-Path $BackupDir 'AGENTS.md') -Destination $AgentsFile -Force
-    } elseif (Test-Path -LiteralPath $AgentsFile) {
-        Remove-Item -LiteralPath $AgentsFile -Force
+    if ($agentsManaged -eq '1') {
+        if ($agentsExisted -eq '1') {
+            Copy-Item -LiteralPath (Join-Path $BackupDir 'AGENTS.md') -Destination $AgentsFile -Force
+        } elseif (Test-Path -LiteralPath $AgentsFile) {
+            Remove-Item -LiteralPath $AgentsFile -Force
+        }
     }
 }
 

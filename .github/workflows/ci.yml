@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tests/validate_skill.py
+      - run: python tests/validate_evals.py
+
+  posix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh tests/test_install.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Windows PowerShell 5.1
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\test_install.ps1
+      - name: PowerShell 7
+        shell: pwsh
+        run: .\tests\test_install.ps1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tests/validate_skill.py
+      - run: python tests/validate_evals.py
+
+  package:
+    needs: [validate, posix, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build archive from checked-out revision
+        shell: bash
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          prefix="whole-task-control-codex-${version}/"
+          git archive --format=zip --prefix="$prefix" --output="whole-task-control-codex-${version}.zip" HEAD
+          sha256sum "whole-task-control-codex-${version}.zip" > "whole-task-control-codex-${version}.zip.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate
+          path: |
+            whole-task-control-codex-*.zip
+            whole-task-control-codex-*.zip.sha256

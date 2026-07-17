@@ -8,9 +8,11 @@
 
 ![Whole Task Control for Codex](assets/social-preview.png)
 
+> `main` currently contains the `3.0.0-rc.1` candidate. The latest published stable asset remains v2.1.1 until behavior evaluation and CI evidence are complete.
+
 **Keep long-running Codex tasks aligned—even after context compaction, corrections, resumed sessions, and multi-agent work.**
 
-Whole Task Control is an open-source skill for OpenAI Codex. It prevents task drift by reconstructing the whole task, preserving confirmed decisions, reconciling real progress, and applying new instructions only to the parts they actually change.
+Whole Task Control is an open-source skill for OpenAI Codex. It helps reduce task drift by reconstructing the task from surviving truth, preserving confirmed decisions, reconciling real progress, and applying new instructions only to the parts they actually change.
 
 Created by **qiuwei**.
 
@@ -22,7 +24,7 @@ This skill does not make the context window larger. It gives the root Codex agen
 
 ## At a glance
 
-- Rebuilds the whole-task picture after context compaction or session resume.
+- Rebuilds the best-supported task picture after context compaction or session resume.
 - Preserves confirmed decisions while applying local corrections precisely.
 - Separates discussion, examples, and evidence from authorization to modify files.
 - Reconciles completed work before planning the next step.
@@ -48,9 +50,9 @@ When a task depends on accumulated context, the root agent follows a six-step co
 3. Merge only the affected parts while preserving unrelated confirmed decisions and valid progress.
 4. Reconcile the next response or action with the whole task.
 5. Respond or act from the integrated conclusion.
-6. Persist material decisions in the existing goal or canonical artifact when appropriate.
+6. Persist material decisions in an existing canonical artifact only when mutation is authorized.
 
-It also separates examples from reusable rules, discussion from authorization, and root-agent ownership from bounded subagent work.
+It also separates examples from reusable rules, discussion from authorization, and root-agent ownership from bounded subagent work. When surviving sources conflict or required information is gone, the skill asks one material question or marks the fact unknown instead of inventing recovery.
 
 ## When it activates
 
@@ -107,7 +109,7 @@ After installation, start a new Codex task or restart Codex.
 
 ## Use it
 
-The installed global rule loads the full skill only when the task depends on prior decisions, progress, corrections, recovery, or coordinated steps.
+Codex can invoke the skill implicitly from its `description` when the task depends on prior decisions, progress, corrections, recovery, or coordinated steps. The installer does not add a global `AGENTS.md` rule.
 
 To invoke it explicitly:
 
@@ -131,14 +133,14 @@ sh uninstall.sh
 sh restore.sh
 ```
 
-Install, uninstall, and restore operations create timestamped backups. Dry-run options are available for all three operations. Restore can replace changes made after the selected snapshot, so it creates a new safety backup before restoring.
+Install, uninstall, and restore operations create timestamped backups when they change managed content. Dry-run options are available for all three operations. Normal v3 snapshots manage only the Skill directory. During a v2 upgrade, the installer removes the old managed `AGENTS.md` block transactionally; restoring that legacy snapshot also restores the old block. Restore creates a safety backup before applying a snapshot.
 
 ## Safety boundaries
 
 - The installer, uninstaller, and restore tools only operate in the Codex configuration directory; they do not read or modify project code or Claude Code.
 - While the skill is active, Codex may read or modify project files only when the user's task and existing permissions authorize that work. Installing this skill grants no additional authority.
-- Existing unrelated global rules are preserved.
-- Malformed or reversed managed markers stop installation before skill files are copied.
+- Fresh installs do not create or edit `AGENTS.md`; unrelated rules remain outside normal v3 snapshots.
+- A valid v2 managed rule is removed during upgrade while unrelated content is preserved. Malformed or reversed legacy markers stop installation before skill files are copied.
 - Unmanaged same-name skills are protected unless replacement is explicitly authorized.
 - Windows paths are checked before mutation to prevent unsafe partial writes.
 
@@ -156,9 +158,18 @@ macOS, Linux, or Git Bash:
 sh tests/test_install.sh
 ```
 
+Validate the Skill contract and evaluation corpus:
+
+```sh
+python tests/validate_skill.py
+python tests/validate_evals.py
+```
+
+The 12 black-box cases under `tests/evals/` define behavior acceptance criteria. Schema validation does not claim model behavior passed; follow the included runbook to collect baseline and treatment transcripts.
+
 ## What it is not
 
-Whole Task Control is not a larger context window, vector database, task scheduler, or permanent memory system. It is a control method for using the available conversation, goals, files, and progress without losing the whole task.
+Whole Task Control is not a larger context window, vector database, task scheduler, or permanent memory system. It cannot recover information that no longer survives in context or artifacts. It is a control method for using the truth that remains while exposing material unknowns.
 
 ## License
 
@@ -166,4 +177,4 @@ MIT. See [LICENSE](LICENSE).
 
 ## Contributing
 
-Run both test suites before submitting a change. Keep shell scripts on LF line endings and PowerShell files encoded as UTF-8 with BOM; the tests enforce these release requirements.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Run both lifecycle suites, both validators, and the behavior runbook before a stable release. Keep shell scripts on LF line endings and PowerShell files encoded as UTF-8 with BOM; automated tests enforce these release requirements.

@@ -15,16 +15,14 @@ for arg in "$@"; do
 done
 
 SOURCE_DIR="$PACKAGE_DIR/whole-task-control"
-RULE_TEMPLATE="$PACKAGE_DIR/global-rule.txt"
 VERSION_FILE="$PACKAGE_DIR/VERSION"
 CODEX_HOME=${CODEX_HOME:-"$HOME/.codex"}
 SKILL_DIR="$CODEX_HOME/skills/whole-task-control"
 AGENTS_FILE="$CODEX_HOME/AGENTS.md"
 BACKUP_ROOT="$CODEX_HOME/backups/whole-task-control"
 LAST_BACKUP_FILE="$CODEX_HOME/whole-task-control-last-backup"
-FIRST_BACKUP_FILE="$CODEX_HOME/AGENTS.md.before-whole-task-control"
 
-for required in "$SOURCE_DIR/SKILL.md" "$SOURCE_DIR/agents/openai.yaml" "$RULE_TEMPLATE" "$VERSION_FILE"; do
+for required in "$SOURCE_DIR/SKILL.md" "$SOURCE_DIR/agents/openai.yaml" "$VERSION_FILE"; do
   [ -f "$required" ] || { echo "安装包不完整：缺少 $required" >&2; exit 1; }
 done
 
@@ -34,8 +32,13 @@ if [ -e "$AGENTS_FILE" ] && [ ! -f "$AGENTS_FILE" ]; then
 fi
 
 if ! wtc_validate_markers "$AGENTS_FILE"; then
-  echo "安装停止：AGENTS.md 中的 Whole Task Control 标记缺失、重复或顺序错误。未修改任何文件。" >&2
+  echo "安装停止：AGENTS.md 中的旧版 Whole Task Control 标记缺失、重复或顺序错误。未修改任何文件。" >&2
   exit 1
+fi
+wtc_validate_pointer_path "$LAST_BACKUP_FILE"
+LEGACY_RULE_PRESENT=0
+if wtc_rule_present "$AGENTS_FILE"; then
+  LEGACY_RULE_PRESENT=1
 fi
 
 if [ -e "$SKILL_DIR" ] && [ ! -f "$SKILL_DIR/$WTC_MANAGED_FILE" ] && [ "$REPLACE" -ne 1 ]; then
@@ -46,7 +49,8 @@ fi
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "预览：将安装 Whole Task Control $(sed -n '1p' "$VERSION_FILE")"
   echo "技能目录：$SKILL_DIR"
-  echo "全局规则：$AGENTS_FILE"
+  echo "触发方式：Codex 原生 Skill 显式或隐式调用。"
+  [ "$LEGACY_RULE_PRESENT" -eq 1 ] && echo "将移除旧版全局规则：$AGENTS_FILE"
   [ -e "$SKILL_DIR" ] && echo "现有技能将备份后更新。" || echo "将创建新技能。"
   echo "预览完成：没有修改任何文件。"
   exit 0
@@ -57,15 +61,12 @@ STAGE_DIR=$(mktemp -d "$CODEX_HOME/.whole-task-control-stage.XXXXXX")
 BACKUP_DIR=$(wtc_new_backup_dir "$BACKUP_ROOT" install)
 COMMIT_STARTED=0
 COMMITTED=0
-FIRST_BACKUP_CREATED=0
+KEEP_AGENTS=0
 
 rollback_install() {
   if [ "$COMMIT_STARTED" -eq 1 ] && [ "$COMMITTED" -eq 0 ] && [ -d "$BACKUP_DIR" ]; then
     wtc_restore_snapshot "$BACKUP_DIR" "$AGENTS_FILE" "$SKILL_DIR" || true
     wtc_restore_pointer "$BACKUP_DIR" "$LAST_BACKUP_FILE" || true
-    if [ "$FIRST_BACKUP_CREATED" -eq 1 ]; then
-      rm -f "$FIRST_BACKUP_FILE"
-    fi
   fi
 }
 
@@ -85,17 +86,16 @@ mkdir -p "$STAGE_DIR/skill/agents"
 cp "$SOURCE_DIR/SKILL.md" "$STAGE_DIR/skill/SKILL.md"
 cp "$SOURCE_DIR/agents/openai.yaml" "$STAGE_DIR/skill/agents/openai.yaml"
 cp "$VERSION_FILE" "$STAGE_DIR/skill/$WTC_MANAGED_FILE"
+wtc_validate_installed_skill "$STAGE_DIR/skill"
 
-wtc_strip_rule "$AGENTS_FILE" "$STAGE_DIR/AGENTS.md"
-wtc_render_rule "$RULE_TEMPLATE" "$STAGE_DIR/AGENTS.md" "$SKILL_DIR/SKILL.md"
-wtc_validate_markers "$STAGE_DIR/AGENTS.md"
-test -s "$STAGE_DIR/skill/SKILL.md"
-
-if [ -f "$AGENTS_FILE" ] && [ ! -e "$FIRST_BACKUP_FILE" ]; then
-  cp "$AGENTS_FILE" "$STAGE_DIR/AGENTS.md.before-whole-task-control"
+if [ "$LEGACY_RULE_PRESENT" -eq 1 ]; then
+  wtc_strip_rule "$AGENTS_FILE" "$STAGE_DIR/AGENTS.md"
+  if [ -s "$STAGE_DIR/AGENTS.md" ]; then
+    KEEP_AGENTS=1
+  fi
 fi
 
-wtc_snapshot "$BACKUP_DIR" install "$AGENTS_FILE" "$SKILL_DIR"
+wtc_snapshot "$BACKUP_DIR" install "$AGENTS_FILE" "$SKILL_DIR" "$LEGACY_RULE_PRESENT"
 wtc_snapshot_pointer "$BACKUP_DIR" "$LAST_BACKUP_FILE"
 COMMIT_STARTED=1
 
@@ -104,28 +104,27 @@ if ! mv "$STAGE_DIR/skill" "$SKILL_DIR"; then
   echo "安装失败：无法替换技能目录，正在恢复。" >&2
   exit 1
 fi
-if ! mv "$STAGE_DIR/AGENTS.md" "$AGENTS_FILE"; then
-  echo "安装失败：无法替换 AGENTS.md，正在恢复。" >&2
-  exit 1
-fi
-if [ -f "$STAGE_DIR/AGENTS.md.before-whole-task-control" ]; then
-  if ! mv "$STAGE_DIR/AGENTS.md.before-whole-task-control" "$FIRST_BACKUP_FILE"; then
-    echo "安装失败：无法建立首次安装前备份，正在恢复。" >&2
-    exit 1
+if [ "$LEGACY_RULE_PRESENT" -eq 1 ]; then
+  rm -f "$AGENTS_FILE"
+  if [ "$KEEP_AGENTS" -eq 1 ]; then
+    if ! mv "$STAGE_DIR/AGENTS.md" "$AGENTS_FILE"; then
+      echo "安装失败：无法迁移旧版 AGENTS.md，正在恢复。" >&2
+      exit 1
+    fi
   fi
-  FIRST_BACKUP_CREATED=1
 fi
 
 wtc_write_last_backup "$CODEX_HOME" "$BACKUP_DIR"
+wtc_validate_installed_skill "$SKILL_DIR"
+if [ "$LEGACY_RULE_PRESENT" -eq 1 ] && wtc_rule_present "$AGENTS_FILE"; then
+  echo "安装失败：旧版全局规则迁移后仍然存在，正在恢复。" >&2
+  exit 1
+fi
+wtc_validate_pointer "$LAST_BACKUP_FILE" "$BACKUP_DIR"
 COMMITTED=1
 trap - 0 1 2 15
 rm -rf "$STAGE_DIR"
 
-test -s "$SKILL_DIR/SKILL.md"
-wtc_validate_markers "$AGENTS_FILE"
-test "$(grep -Fxc "$WTC_BEGIN_MARKER" "$AGENTS_FILE")" -eq 1
-test "$(grep -Fxc "$WTC_END_MARKER" "$AGENTS_FILE")" -eq 1
-
 echo "安装完成：$SKILL_DIR"
 echo "原状态备份：$BACKUP_DIR"
-echo "Claude Code 未被读取或修改。新建 Codex 任务或重启 Codex 后生效。"
+echo "未添加全局 AGENTS.md 规则。Claude Code 未被读取或修改。新建 Codex 任务或重启 Codex 后生效。"

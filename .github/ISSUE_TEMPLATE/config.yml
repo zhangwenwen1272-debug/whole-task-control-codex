@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/qiuweidom-oss/whole-task-control-codex/security/advisories/new
+    about: Report unintended file modification, path handling, restore, or instruction-injection vulnerabilities privately.
