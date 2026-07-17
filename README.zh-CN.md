@@ -6,6 +6,8 @@
 
 作者：**秋唯**。
 
+本项目基于 [qiuweidom-oss/whole-task-control-codex](https://github.com/qiuweidom-oss/whole-task-control-codex) 衍生开发，并包含由本仓库独立维护的重要改进。
+
 > `main` 当前是 `3.0.0-rc.1` 候选版。在行为对照评测和 CI 证据完整前，最新已发布稳定包仍为 v2.1.1。
 
 ## 为什么做这个 Skill

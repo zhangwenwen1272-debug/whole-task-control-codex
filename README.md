@@ -16,6 +16,8 @@ Whole Task Control is an open-source skill for OpenAI Codex. It helps reduce tas
 
 Created by **qiuwei**.
 
+This project is derived from [qiuweidom-oss/whole-task-control-codex](https://github.com/qiuweidom-oss/whole-task-control-codex) and contains substantial improvements maintained independently.
+
 > Community project. Not affiliated with or endorsed by OpenAI.
 
 It was created after a recurring failure pattern: when Codex conversations became long and were compacted repeatedly, the agent could lose the thread of the real task, follow only the newest message, redo completed work, or produce patches that conflicted with earlier decisions.
